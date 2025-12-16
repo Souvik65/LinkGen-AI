@@ -1,0 +1,5 @@
+{
+  "name": "LinkGen AI",
+  "description": "A professional LinkedIn post generator that creates optimized text and image concepts using Gemini models with Google Search grounding.",
+  "requestFramePermissions": []
+}
