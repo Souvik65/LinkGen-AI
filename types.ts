@@ -1,4 +1,5 @@
 export interface LinkedInPost {
+  variantLabel?: string;
   body: string;
   hashtags: string[];
   groundingUrls?: Array<{ title: string; uri: string }>;

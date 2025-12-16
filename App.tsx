@@ -1,5 +1,5 @@
 import React, { useState, useRef } from 'react';
-import { refactorLinkedInPost, generateSimilarImage } from './services/geminiService';
+import { refactorLinkedInPost, generateSimilarImages } from './services/geminiService';
 import { LinkedInPost, GenerationStatus } from './types';
 import { PostDisplay } from './components/PostDisplay';
 
@@ -10,8 +10,9 @@ const App: React.FC = () => {
   
   // Output State
   const [status, setStatus] = useState<GenerationStatus>(GenerationStatus.IDLE);
-  const [postData, setPostData] = useState<LinkedInPost | null>(null);
-  const [generatedImage, setGeneratedImage] = useState<string | null>(null);
+  const [generatedPosts, setGeneratedPosts] = useState<LinkedInPost[]>([]);
+  const [activePostIndex, setActivePostIndex] = useState(0);
+  const [generatedImages, setGeneratedImages] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -31,32 +32,31 @@ const App: React.FC = () => {
     e.preventDefault();
     if (!draft.trim()) return;
     
-    // Removed mandatory image check
-
     setStatus(GenerationStatus.LOADING);
-    setPostData(null);
-    setGeneratedImage(null);
+    setGeneratedPosts([]);
+    setGeneratedImages([]);
+    setActivePostIndex(0);
     setError(null);
 
     try {
-      let refactoredPost: LinkedInPost;
-      let newImage: string | null = null;
+      let posts: LinkedInPost[];
+      let images: string[] = [];
 
       if (selectedImage) {
         // Parallel execution if image exists
-        const [post, img] = await Promise.all([
+        const [p, i] = await Promise.all([
           refactorLinkedInPost(draft, selectedImage),
-          generateSimilarImage(selectedImage)
+          generateSimilarImages(selectedImage)
         ]);
-        refactoredPost = post;
-        newImage = img;
+        posts = p;
+        images = i;
       } else {
         // Only refactor text if no image
-        refactoredPost = await refactorLinkedInPost(draft, null);
+        posts = await refactorLinkedInPost(draft, null);
       }
 
-      setPostData(refactoredPost);
-      setGeneratedImage(newImage);
+      setGeneratedPosts(posts);
+      setGeneratedImages(images);
       setStatus(GenerationStatus.SUCCESS);
     } catch (err: any) {
       console.error(err);
@@ -79,7 +79,7 @@ const App: React.FC = () => {
             </div>
             <div className="flex items-center gap-4">
                <span className="text-xs font-medium px-2 py-1 bg-gradient-to-r from-blue-50 to-cyan-50 text-blue-700 rounded border border-blue-100">
-                 Gemini Flash
+                 Gemini 3 Pro + Flash
                </span>
             </div>
           </div>
@@ -94,7 +94,7 @@ const App: React.FC = () => {
             <div className="bg-white rounded-xl p-6 shadow-sm border border-slate-200 sticky top-24">
               <h1 className="text-2xl font-bold mb-2">Content Refactor</h1>
               <p className="text-slate-500 mb-6 text-sm">
-                Paste your draft. Optionally upload a reference image to add context and generate a variation.
+                Paste your draft. Optionally upload a reference image to generate variations.
               </p>
               
               <form onSubmit={handleSubmit} className="space-y-6">
@@ -187,7 +187,10 @@ const App: React.FC = () => {
                       <div className="h-4 bg-slate-200 rounded w-1/4"></div>
                   </div>
                   {selectedImage && (
-                    <div className="aspect-square bg-slate-200 rounded-xl animate-pulse"></div>
+                    <div className="grid grid-cols-2 gap-4">
+                        <div className="aspect-square bg-slate-200 rounded-xl animate-pulse"></div>
+                        <div className="aspect-square bg-slate-200 rounded-xl animate-pulse"></div>
+                    </div>
                   )}
               </div>
             )}
@@ -204,43 +207,67 @@ const App: React.FC = () => {
               </div>
             )}
 
-            {status === GenerationStatus.SUCCESS && postData && (
+            {status === GenerationStatus.SUCCESS && generatedPosts.length > 0 && (
               <div className="space-y-8 animate-in fade-in slide-in-from-bottom-4 duration-700">
                 
-                {/* 1. Refactored Text */}
+                {/* 1. Refactored Text - Tabbed Interface */}
                 <div>
-                   <h2 className="text-lg font-semibold text-slate-800 mb-4 flex items-center gap-2">
-                     <span className="bg-linkedin-100 text-linkedin-700 w-6 h-6 rounded-full flex items-center justify-center text-sm font-bold">1</span>
-                     Optimized Post
-                   </h2>
-                   <PostDisplay post={postData} />
+                   <div className="flex items-center justify-between mb-4">
+                       <h2 className="text-lg font-semibold text-slate-800 flex items-center gap-2">
+                         <span className="bg-linkedin-100 text-linkedin-700 w-6 h-6 rounded-full flex items-center justify-center text-sm font-bold">1</span>
+                         Optimized Posts
+                       </h2>
+                       <div className="flex gap-2 bg-slate-100 p-1 rounded-lg">
+                           {generatedPosts.map((post, idx) => (
+                               <button
+                                   key={idx}
+                                   onClick={() => setActivePostIndex(idx)}
+                                   className={`px-3 py-1.5 text-xs font-medium rounded-md transition-all ${
+                                       activePostIndex === idx 
+                                       ? 'bg-white text-linkedin-700 shadow-sm' 
+                                       : 'text-slate-500 hover:text-slate-700'
+                                   }`}
+                               >
+                                   {post.variantLabel || `Option ${idx + 1}`}
+                               </button>
+                           ))}
+                       </div>
+                   </div>
+                   
+                   <div className="transition-all duration-300">
+                        <PostDisplay post={generatedPosts[activePostIndex]} />
+                   </div>
                 </div>
 
-                {/* 2. Generated Image */}
-                {generatedImage && (
+                {/* 2. Generated Images */}
+                {generatedImages.length > 0 && (
                   <div>
                     <h2 className="text-lg font-semibold text-slate-800 mb-4 flex items-center gap-2">
                       <span className="bg-linkedin-100 text-linkedin-700 w-6 h-6 rounded-full flex items-center justify-center text-sm font-bold">2</span>
-                      Similar Image
+                      Image Concepts
                     </h2>
                     
-                    <div className="bg-white p-2 rounded-xl border border-slate-200 shadow-sm">
-                          <div className="relative group">
-                              <img src={generatedImage} alt="Generated" className="w-full h-auto rounded-lg" />
-                              <div className="absolute inset-0 bg-black/50 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center rounded-lg">
-                                  <a 
-                                      href={generatedImage} 
-                                      download="linkedin-generated.png"
-                                      className="bg-white text-slate-900 px-6 py-2 rounded-full font-semibold hover:bg-slate-100 transition-colors"
-                                  >
-                                      Download Image
-                                  </a>
-                              </div>
-                          </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        {generatedImages.map((imgUrl, idx) => (
+                            <div key={idx} className="bg-white p-2 rounded-xl border border-slate-200 shadow-sm group">
+                                <div className="relative overflow-hidden rounded-lg">
+                                    <img src={imgUrl} alt={`Generated Variation ${idx + 1}`} className="w-full h-auto object-cover aspect-square transition-transform duration-500 group-hover:scale-105" />
+                                    <div className="absolute inset-0 bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-2">
+                                        <a 
+                                            href={imgUrl} 
+                                            download={`linkedin-gen-${idx}.png`}
+                                            className="bg-white text-slate-900 px-4 py-2 rounded-full text-xs font-bold hover:bg-slate-100 transition-colors shadow-lg"
+                                        >
+                                            Download
+                                        </a>
+                                    </div>
+                                    <div className="absolute top-2 left-2 bg-black/60 backdrop-blur-sm text-white text-[10px] px-2 py-1 rounded">
+                                        Variation {idx + 1}
+                                    </div>
+                                </div>
+                            </div>
+                        ))}
                     </div>
-                    <p className="mt-2 text-xs text-slate-500 text-center">
-                        Generated using Gemini 2.5 Flash Image
-                    </p>
                   </div>
                 )}
               </div>

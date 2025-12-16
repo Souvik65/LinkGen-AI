@@ -4,7 +4,7 @@ import { LinkedInPost } from "../types";
 // Helper to clean base64 string
 const cleanBase64 = (base64: string) => base64.replace(/^data:image\/(png|jpeg|jpg|webp);base64,/, '');
 
-export const refactorLinkedInPost = async (draft: string, imageBase64: string | null): Promise<LinkedInPost> => {
+export const refactorLinkedInPost = async (draft: string, imageBase64: string | null): Promise<LinkedInPost[]> => {
   // Initialize inside function to pick up the latest process.env.API_KEY
   // @ts-ignore: process.env.API_KEY is injected by the runtime environment
   const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
@@ -24,62 +24,73 @@ export const refactorLinkedInPost = async (draft: string, imageBase64: string | 
     const promptText = `
       You are a world-class LinkedIn Ghostwriter.
       
-      TASK: Rewrite the following user draft into the "High Engagement" format.
+      TASK: Rewrite the following user draft into 3 DISTINCT variations.
       
       USER DRAFT: "${draft}"
       ${imageBase64 ? "CONTEXT: Use the attached image to add relevant descriptive details or context to the post." : ""}
 
-      FORMAT DEFINITION:
-      The "High Engagement" Format is best for maximizing readability and engagement on LinkedIn. It uses a stronger hook, cleaner formatting, and visual anchors (emojis).
+      Please generate the following 3 variations:
 
-      GUIDELINES:
-      
-      1. STRONGER HOOK (Lines 1-2):
-         - Stop the scroll immediately.
-         - Use a contrarian opinion, a surprising fact, or a direct reference to the visual (e.g., "Look at this image").
-         - NO generic greetings ("Hello network") or fluff.
-         - Immediately follow up with a short "Rehook" line that bridges to the value (e.g., "Here is why this matters.").
+      1. "High Engagement" (The Standard)
+         - Hook: Stop the scroll immediately (contrarian or surprising).
+         - Format: Clean, short paragraphs, heavy white space.
+         - Tone: Professional but punchy.
+         - HEAVY EMOJI USE: Use emojis as bullets and emotional anchors.
 
-      2. CLEANER FORMATTING (Readability):
-         - Maximum 1-2 sentences per paragraph.
-         - Heavy use of white space (line breaks).
-         - HEAVY USE OF EMOJIS: Use emojis frequently (e.g., 🚀, 💡, 🧵, 👇, ❌, ✅, 📈).
-         - Use emojis to start lists, emphasize key emotions, and break up text blocks.
-         - Simple, conversational language (Grade 8 reading level).
+      2. "Storytelling" (The Personal Angle)
+         - Hook: Start "in the action" or with a personal realization.
+         - Structure: Narrative arc (Situation -> Complication -> Resolution).
+         - Tone: Authentic, vulnerable, relatable.
+         - Moderate emoji use.
 
-      3. STRUCTURE:
-         - Hook & Rehook
-         - Body (The Value/Story) - broken down into simple steps or bullets (using emojis as bullets).
-         - CTA (Call to Action) - End with a specific, engaging question.
+      3. "Contrarian/Bold" (The Hot Take)
+         - Hook: Challenge a common industry belief immediately.
+         - Structure: Myth vs. Reality.
+         - Tone: Authoritative, direct, slightly provocative.
+         - Strategic emoji use for emphasis.
 
       OUTPUT FORMAT:
-      Return strictly a VALID JSON object.
+      Return strictly a VALID JSON object with this exact structure:
       {
-        "body": "The complete post text with \\n for line breaks.",
-        "hashtags": ["#tag1", "#tag2", "#tag3"]
+        "posts": [
+          {
+            "variantLabel": "High Engagement",
+            "body": "...",
+            "hashtags": [...]
+          },
+          {
+            "variantLabel": "Storytelling",
+            "body": "...",
+            "hashtags": [...]
+          },
+          {
+            "variantLabel": "Contrarian Take",
+            "body": "...",
+            "hashtags": [...]
+          }
+        ]
       }
     `;
 
     parts.push({ text: promptText });
 
     const response = await ai.models.generateContent({
-      model: "gemini-3-pro-preview", // Using Gemini 3 Pro for advanced reasoning and style adaptation
+      model: "gemini-3-pro-preview", 
       contents: { parts },
       config: {
         tools: [{ googleSearch: {} }],
-        // responseMimeType is not allowed when using googleSearch
       },
     });
 
     let text = response.text;
     if (!text) throw new Error("No text returned from Gemini.");
     
-    // Clean up if markdown is present (though responseMimeType usually handles this)
+    // Clean up markdown
     text = text.replace(/^```json\s*/, '').replace(/^```\s*/, '').replace(/\s*```$/, '').trim();
 
-    let data: LinkedInPost;
+    let data: { posts: LinkedInPost[] };
     try {
-      data = JSON.parse(text) as LinkedInPost;
+      data = JSON.parse(text);
     } catch (e) {
         // Fallback parsing
         const start = text.indexOf('{');
@@ -91,32 +102,34 @@ export const refactorLinkedInPost = async (draft: string, imageBase64: string | 
         }
     }
 
-    // Extract grounding
+    // Extract grounding and apply to all posts (since grounding is per request)
     const groundingChunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks;
-    if (groundingChunks) {
-      data.groundingUrls = groundingChunks
-        .filter(chunk => chunk.web?.uri && chunk.web?.title)
-        .map(chunk => ({
-          title: chunk.web!.title!,
-          uri: chunk.web!.uri!
-        }));
-    }
+    const groundingUrls = groundingChunks
+        ? groundingChunks
+            .filter(chunk => chunk.web?.uri && chunk.web?.title)
+            .map(chunk => ({
+              title: chunk.web!.title!,
+              uri: chunk.web!.uri!
+            }))
+        : undefined;
 
-    return data;
+    return data.posts.map(post => ({
+        ...post,
+        groundingUrls
+    }));
+
   } catch (error) {
     console.error("Error refactoring post:", error);
     throw error;
   }
 };
 
-export const generateSimilarImage = async (imageBase64: string): Promise<string> => {
-  // Initialize inside function to pick up the latest process.env.API_KEY
-  // @ts-ignore: process.env.API_KEY is injected by the runtime environment
+export const generateSimilarImages = async (imageBase64: string): Promise<string[]> => {
+  // @ts-ignore
   const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 
   try {
-    // Step 1: Analyze the reference image to get a prompt
-    // We use gemini-2.5-flash for vision understanding
+    // Step 1: Analyze the reference image
     const descriptionResponse = await ai.models.generateContent({
       model: "gemini-2.5-flash",
       contents: {
@@ -128,7 +141,7 @@ export const generateSimilarImage = async (imageBase64: string): Promise<string>
             } 
           },
           { 
-            text: "Describe this image in high detail for a professional AI image generator. Focus on the subject, composition, lighting, art style, and mood. Output ONLY the prompt description, no other text." 
+            text: "Describe this image in high detail for a professional AI image generator. Output ONLY the prompt description, no other text." 
           }
         ]
       }
@@ -137,38 +150,45 @@ export const generateSimilarImage = async (imageBase64: string): Promise<string>
     const visualPrompt = descriptionResponse.text;
     if (!visualPrompt) throw new Error("Failed to analyze image.");
 
-    // Step 2: Generate the new image using the description
-    // Using gemini-2.5-flash-image (Nano Banana) instead of Pro
-    const imageResponse = await ai.models.generateContent({
-      model: 'gemini-2.5-flash-image',
-      contents: {
-        parts: [{ text: visualPrompt }],
-      },
-      config: {
-        imageConfig: {
-          aspectRatio: "1:1" // Default square for LinkedIn
-          // imageSize is NOT supported in Flash Image
-        }
-      },
-    });
+    // Step 2: Generate 2 variations in parallel
+    // We modify the prompt slightly for the second one to ensure variety if the seed matches
+    const prompts = [
+        visualPrompt,
+        `${visualPrompt} . Photorealistic style, dramatic lighting, 8k resolution.`
+    ];
 
-    for (const part of imageResponse.candidates?.[0]?.content?.parts || []) {
-      if (part.inlineData) {
-        return `data:image/png;base64,${part.inlineData.data}`;
-      }
-    }
+    const imagePromises = prompts.map(prompt => 
+        ai.models.generateContent({
+            model: 'gemini-2.5-flash-image',
+            contents: { parts: [{ text: prompt }] },
+            config: { imageConfig: { aspectRatio: "1:1" } },
+        })
+    );
+
+    const responses = await Promise.all(imagePromises);
+
+    const images: string[] = [];
     
-    throw new Error("No image data found in response");
+    for (const res of responses) {
+        for (const part of res.candidates?.[0]?.content?.parts || []) {
+            if (part.inlineData) {
+                images.push(`data:image/png;base64,${part.inlineData.data}`);
+            }
+        }
+    }
+
+    if (images.length === 0) throw new Error("No image data found in response");
+    
+    return images;
 
   } catch (error) {
-    console.error("Error generating similar image:", error);
+    console.error("Error generating similar images:", error);
     throw error;
   }
 };
 
 export const generateImageFromPrompt = async (prompt: string): Promise<string> => {
-  // Initialize inside function to pick up the latest process.env.API_KEY
-  // @ts-ignore: process.env.API_KEY is injected by the runtime environment
+  // @ts-ignore
   const ai = new GoogleGenAI({ apiKey: process.env.API_KEY });
 
   try {
